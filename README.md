@@ -63,6 +63,16 @@ $ ros2 launch racecar_bringup basic_control.launch.py
 $ rqt_plot
 ```
 
+For an Xbox controller, select its input mapping when launching teleoperation:
+
+```bash
+ros2 launch racecar_bringup basic_control.launch.py controller_mapping:=xbox
+ros2 launch racecar_bringup teleop.launch.py controller_mapping:=xbox
+ros2 launch racecar_gazebo simulation.launch.py controller_mapping:=xbox
+```
+
+The default remains `f710_dinput`.
+
 The RaceCar has many operating modes that allow you to test different functionnalities. The ROS controller Node, which control commands to the motor and the steering servo, has multiple high-level mode that are selected by joystick inputs (see [Controller modes](#controller-modes) table for more details). For instance, open-loop, closed-loop in velocity, closed-loop in position modes are available for both the propulsion and the steering.  The Arduino has also multiple internal low-level modes (different than the high-level ones!!!) that are selected by the ROS controller Node. Empty operating mode templates are available in the source code for you to test custom control modes.
 
 ## Launch

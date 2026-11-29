@@ -38,7 +38,10 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
         PythonLaunchDescriptionSource(
             [os.path.join(racecar_gazebo, "launch", "spawn_racecar.launch.py")]
         ),
-        launch_arguments={"use_joy": LaunchConfiguration('use_joy')}.items()
+        launch_arguments={
+            "use_joy": LaunchConfiguration('use_joy'),
+            "controller_mapping": LaunchConfiguration('controller_mapping'),
+        }.items()
     )
 
     return (gazeboDefaultResourcePath, addRacecarGazeboResourcePath, gazebo, spawn_racecar)
@@ -53,5 +56,11 @@ def generate_launch_description():
     )
 
     return LaunchDescription([DeclareLaunchArgument('use_joy', default_value='True', description="launch joy related node"),
+                              DeclareLaunchArgument(
+                                  'controller_mapping',
+                                  default_value='f710_dinput',
+                                  choices=['f710_dinput', 'xbox'],
+                                  description='Controller input mapping for teleoperation',
+                              ),
                               world_arg, 
                               OpaqueFunction(function=launch_setup)])

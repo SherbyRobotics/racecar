@@ -87,6 +87,9 @@ def launch_setup(context, *args, **kwargs):
     cmd_vel_arb = Node(
         package='racecar_bringup',
         executable='cmd_vel_arbitration',
+        parameters=[
+            {'controller_mapping': LaunchConfiguration('controller_mapping')}
+        ],
         remappings=[(f'/{prefix}/cmd_vel_output', f'/{prefix}/cmd_vel')],
         namespace=prefix
     )
@@ -94,6 +97,9 @@ def launch_setup(context, *args, **kwargs):
     cmd_vel_arb2 = Node(
         package='racecar_bringup',
         executable='cmd_vel_arbitration',
+        parameters=[
+            {'controller_mapping': LaunchConfiguration('controller_mapping')}
+        ],
         remappings=[(f'/{prefix}2/cmd_vel_output', f'/{prefix}2/cmd_vel')],
         namespace=prefix+'2'
     )
@@ -113,6 +119,9 @@ def launch_setup(context, *args, **kwargs):
             package='racecar_teleop',
             executable='slash_teleop',
             name='racecar_teleop',
+            parameters=[
+                {'controller_mapping': LaunchConfiguration('controller_mapping')}
+            ],
             remappings=[(f'/{prefix}/ctl_ref', f'/{prefix}/cmd_vel_abtr_0')],
             namespace=prefix   
     )
@@ -139,6 +148,12 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument('prefix', default_value='racecar'),
+        DeclareLaunchArgument(
+            'controller_mapping',
+            default_value='f710_dinput',
+            choices=['f710_dinput', 'xbox'],
+            description='Controller input mapping for teleoperation',
+        ),
         OpaqueFunction(function=launch_setup)
     ])
 

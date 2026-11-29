@@ -18,6 +18,13 @@ class Arbitration(Node):
         self._bypass_joy = (
             self.declare_parameter("bypass_joy", False).get_parameter_value().bool_value
         )
+        self._controller_mapping = self.declare_parameter(
+            "controller_mapping", "f710_dinput"
+        ).get_parameter_value().string_value
+        if self._controller_mapping not in ("f710_dinput", "xbox"):
+            raise ValueError(
+                f"Unsupported controller mapping: {self._controller_mapping}"
+            )
         
         self._time_called = [self.get_clock().now() for _ in range(9)]
 
@@ -42,8 +49,15 @@ class Arbitration(Node):
 
     def check_autopilot_status(self, msg: Joy):
         """Checks if `LB` + `LT` are pressed (i.e. deadman switch + autopilot-using-behaviors mode)."""
-        self.__autopilot_active = msg.buttons[4] and msg.buttons[6]
-        # NOTE: On DirectInput mode, LB is msg.buttons[6]. On XInput mode, LB is msg.axes[2] (== -1.0).
+        if self._controller_mapping == "xbox":
+            left_bumper_pressed = len(msg.buttons) > 4 and msg.buttons[4]
+            left_trigger_pressed = len(msg.axes) > 2 and msg.axes[2] < 0.0
+        else:
+            left_bumper_pressed = len(msg.buttons) > 4 and msg.buttons[4]
+            left_trigger_pressed = len(msg.buttons) > 6 and msg.buttons[6]
+        self.__autopilot_active = bool(
+            left_bumper_pressed and left_trigger_pressed
+        )
 
     def cmd_vel_callback(self, msg, priority: int):
         self._time_called[priority] = self.get_clock().now()

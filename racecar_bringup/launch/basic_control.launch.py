@@ -1,4 +1,6 @@
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
@@ -8,6 +10,12 @@ def generate_launch_description():
     """
     return LaunchDescription(
         [
+            DeclareLaunchArgument(
+                "controller_mapping",
+                default_value="f710_dinput",
+                choices=["f710_dinput", "xbox"],
+                description="Controller input mapping for teleoperation",
+            ),
             Node(
                 package="joy",
                 executable="joy_node",
@@ -20,6 +28,9 @@ def generate_launch_description():
                 package="racecar_teleop",
                 executable="slash_teleop",
                 name="teleop",
+                parameters=[
+                    {"controller_mapping": LaunchConfiguration("controller_mapping")}
+                ],
                 output="screen",
             ),
             Node(

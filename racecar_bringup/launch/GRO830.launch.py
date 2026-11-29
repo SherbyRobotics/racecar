@@ -14,6 +14,12 @@ def generate_launch_description():
     return LaunchDescription([
 
     # Declare launch arguments
+    DeclareLaunchArgument(
+        'controller_mapping',
+        default_value='f710_dinput',
+        choices=['f710_dinput', 'xbox'],
+        description='Controller input mapping for teleoperation',
+    ),
     DeclareLaunchArgument('start_robotStatePublisher', default_value='True'),
     DeclareLaunchArgument('start_arduinoBridge', default_value='True'),
     DeclareLaunchArgument('start_arduinoSensor', default_value='True'),
@@ -38,6 +44,9 @@ def generate_launch_description():
             executable='cmd_vel_arbitration',
             name='cmd_vel_arbitration',
             output='screen',
+            parameters=[
+                {'controller_mapping': LaunchConfiguration('controller_mapping')}
+            ],
             namespace='racecar',
             remappings=[('cmd_vel_output', 'cmd_vel')],
         ),
@@ -61,6 +70,9 @@ def generate_launch_description():
             package='racecar_teleop',
             executable='slash_teleop',
             name='teleop',
+            parameters=[
+                {'controller_mapping': LaunchConfiguration('controller_mapping')}
+            ],
             output='screen',
             remappings=[('ctl_ref', 'racecar/cmd_vel_abtr_0')],   
         ),
