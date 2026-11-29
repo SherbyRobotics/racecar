@@ -37,12 +37,12 @@ def multiply_transforms(trans1, rot1, trans2, rot2):
 
 def brushfire(occupancyGrid):
     mapOfWorld = np.zeros(occupancyGrid.shape, dtype=int)
-    mapOfWorld[occupancyGrid==100] = 1 # set all unknowns and obstacles to -1
+    mapOfWorld[occupancyGrid==100] = 1 # set all unknowns and obstacles to 1
     mapOfWorld[occupancyGrid==-1] = 1 
     
     # do brushfire algorithm here
     
-    # brushfire: -1 = obstacle or unknown, safer cells have higher value)
+    # brushfire: 1 = obstacle or unknown, safer cells have higher value)
     
     return mapOfWorld
     
