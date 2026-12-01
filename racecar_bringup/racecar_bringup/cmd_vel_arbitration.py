@@ -21,7 +21,7 @@ class Arbitration(Node):
         self._controller_mapping = self.declare_parameter(
             "controller_mapping", "f710_dinput"
         ).get_parameter_value().string_value
-        if self._controller_mapping not in ("f710_dinput", "xbox"):
+        if self._controller_mapping not in ("f710_dinput", "xbox", "ps4"):
             raise ValueError(
                 f"Unsupported controller mapping: {self._controller_mapping}"
             )
@@ -52,6 +52,11 @@ class Arbitration(Node):
         if self._controller_mapping == "xbox":
             left_bumper_pressed = len(msg.buttons) > 4 and msg.buttons[4]
             left_trigger_pressed = len(msg.axes) > 2 and msg.axes[2] < 0.0
+        elif self._controller_mapping == "ps4":
+            left_bumper_pressed = len(msg.buttons) > 4 and msg.buttons[4]
+            left_trigger_pressed = (
+                len(msg.buttons) > 13 and msg.buttons[0] and not msg.buttons[13]
+            )
         else:
             left_bumper_pressed = len(msg.buttons) > 4 and msg.buttons[4]
             left_trigger_pressed = len(msg.buttons) > 6 and msg.buttons[6]

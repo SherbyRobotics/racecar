@@ -26,6 +26,26 @@ def _map_controller_inputs(axes, buttons, controller_mapping):
         ]
         return axes[4], axes[0], xbox_buttons
 
+    if controller_mapping == "ps4":
+        left_stick_x = axes[0]
+        #left_stick_y = axes[1]
+        #right_stick_x = axes[2]
+        right_stick_y = axes[5]
+        ps4_buttons = [
+            buttons[0],  # Square: autopilot
+            buttons[1],  # Cross: closed-loop control
+            buttons[2],  # Circle: parking
+            buttons[3],  # Triangle: reset encoder
+            buttons[4],   # L1 deadman
+            buttons[5],  # R1: open-loop control
+            axes[3] < 0.0,  # L2: suppress command publishing
+            axes[4] < 0.0,  # R2: fixed-position mode
+            False, # Back: Not identified
+            False, # Start: Not identified
+            buttons[11],  # Left stick: fixed-speed mode (To be confirmed)
+        ]
+        return right_stick_y, left_stick_x, ps4_buttons
+
     raise ValueError(f"Unsupported controller mapping: {controller_mapping}")
 
 
@@ -46,7 +66,7 @@ class Teleop(Node):
         self.controller_mapping = self.declare_parameter(
             "controller_mapping", "f710_dinput"
         ).value
-        if self.controller_mapping not in ("f710_dinput", "xbox"):
+        if self.controller_mapping not in ("f710_dinput", "xbox", "ps4"):
             raise ValueError(
                 f"Unsupported controller mapping: {self.controller_mapping}"
             )
@@ -63,8 +83,13 @@ class Teleop(Node):
 
     def joy_callback(self, joy_msg):
         """ """
-        min_axes = 6 if self.controller_mapping == "xbox" else (5 if self.ps4 else 4)
-        if len(joy_msg.axes) < min_axes or len(joy_msg.buttons) < 11:
+        min_axes = {
+            "f710_dinput": 5 if self.ps4 else 4,
+            "xbox": 6,
+            "ps4": 11,
+        }[self.controller_mapping]
+        min_buttons = 14 if self.controller_mapping == "ps4" else 11
+        if len(joy_msg.axes) < min_axes or len(joy_msg.buttons) < min_buttons:
             if not self.joystickCompatibilityWarned:
                 self.get_logger().info(
                     f"slash_teleop: Received {self.controller_mapping} input "

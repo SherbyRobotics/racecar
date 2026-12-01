@@ -13,7 +13,7 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "controller_mapping",
                 default_value="f710_dinput",
-                choices=["f710_dinput", "xbox"],
+                choices=["f710_dinput", "xbox", "ps4"],
                 description="Controller input mapping for teleoperation",
             ),
             Node(
