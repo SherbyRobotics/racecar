@@ -23,15 +23,16 @@ class StateSpaceConverter(Node):
         # Publishers
         self.pub = self.create_publisher(Twist,'cmd_out',10)
 
-    def convert_trans_rot_vel_to_steering_angle(self, v, omega):
-
-        # Prevent division by zero
-        if abs(v) == 0 or abs(omega) == 0:
+    def convert_steering_angle_to_angular_velocity(self, v, steering_angle):
+        if v == 0.0:
             return 0.0
 
-        radius = v / omega
+        steering_angle = max(
+            min(steering_angle, self.max_steering),
+            -self.max_steering,
+        )
         # source https://www.racecar-engineering.com/articles/tech-explained-ackermann-steering-geometry/
-        return max(min(math.atan(self.wheelbase / (radius - self.wheel_spacing / 2.0)), self.max_steering),-self.max_steering)
+        return v * math.tan(steering_angle) / self.wheelbase
 
     def cmd_callback(self, msg):
 
@@ -39,9 +40,9 @@ class StateSpaceConverter(Node):
 
         out.linear.x = msg.linear.x
 
-        steering_angle = self.convert_trans_rot_vel_to_steering_angle(msg.linear.x, msg.angular.z)
-
-        out.angular.z = steering_angle
+        out.angular.z = self.convert_steering_angle_to_angular_velocity(
+            msg.linear.x, msg.angular.z
+        )
 
         self.pub.publish(out)
 
