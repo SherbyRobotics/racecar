@@ -18,12 +18,15 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
     # Package Directories
     pkg_ros_gz_sim = get_package_share_directory("ros_gz_sim")
     racecar_gazebo = get_package_share_directory("racecar_gazebo")
+    racecar_description = get_package_share_directory("racecar_description")
 
     gazeboDefaultResourcePath = AppendEnvironmentVariable(
         "GZ_SIM_RESOURCE_PATH", "/opt/ros/jazzy/share"
     )
     addRacecarGazeboResourcePath = AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", racecar_gazebo)
-
+    addRacecarDescriptionResourcePath = AppendEnvironmentVariable(
+        "GZ_SIM_RESOURCE_PATH", os.path.dirname(racecar_description)
+    )
     # Start Gazebo simulation
     __world_name = LaunchConfiguration("world").perform(context)
     assert isinstance(__world_name, Text), f"Failed to parse world_name: {__world_name}"
@@ -44,8 +47,13 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
         }.items()
     )
 
-    return (gazeboDefaultResourcePath, addRacecarGazeboResourcePath, gazebo, spawn_racecar)
-
+    return (
+        gazeboDefaultResourcePath,
+        addRacecarGazeboResourcePath,
+        addRacecarDescriptionResourcePath,
+        gazebo,
+        spawn_racecar,
+    )
 
 def generate_launch_description():
     world_arg = DeclareLaunchArgument(
