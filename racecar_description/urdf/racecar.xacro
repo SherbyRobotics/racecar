@@ -58,7 +58,7 @@
       <xacro:left_rear_wheel_geometry />
       <material name="Black" />
     </visual>
-    <collision>robot
+    <collision>
       <xacro:left_wheels_collision_geometry />
     </collision>
   </link>
@@ -206,7 +206,7 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <mesh filename="file://$(find racecar_description)/meshes/hokuyo.dae"/>
+        <mesh filename="package://racecar_description/meshes/hokuyo.dae"/>
         <material name="DarkGrey" />
       </geometry>
     </visual>
