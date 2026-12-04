@@ -25,7 +25,7 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
     )
     addRacecarGazeboResourcePath = AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", racecar_gazebo)
     addRacecarDescriptionResourcePath = AppendEnvironmentVariable(
-    "GZ_SIM_RESOURCE_PATH", os.path.dirname(racecar_description)
+        "GZ_SIM_RESOURCE_PATH", os.path.dirname(racecar_description)
     )
     # Start Gazebo simulation
     __world_name = LaunchConfiguration("world").perform(context)
@@ -47,7 +47,13 @@ def launch_setup(context: LaunchContext, *args, **kwargs):
         }.items()
     )
 
-    return (gazeboDefaultResourcePath, addRacecarGazeboResourcePath, addRacecarDescriptionResourcePath, gazebo, spawn_racecar)
+    return (
+        gazeboDefaultResourcePath,
+        addRacecarGazeboResourcePath,
+        addRacecarDescriptionResourcePath,
+        gazebo,
+        spawn_racecar,
+    )
 
 def generate_launch_description():
     world_arg = DeclareLaunchArgument(
