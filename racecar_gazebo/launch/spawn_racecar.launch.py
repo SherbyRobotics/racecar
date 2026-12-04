@@ -69,7 +69,10 @@ def launch_setup(context, *args, **kwargs):
     cmd_vel_arb = Node(
         package='racecar_bringup',
         executable='cmd_vel_arbitration',
-        parameters=[{'bypass_joy': not use_joy}],
+        parameters=[
+            {'bypass_joy': not use_joy},
+            {'controller_mapping': LaunchConfiguration('controller_mapping')},
+        ],
         remappings=[(f'/{prefix}/cmd_vel_output', f'/{prefix}/cmd_vel'),
                     ('/racecar/cmd_vel_abtr_0','/racecar/cmd_vel_abtr_ssc')],
         namespace=prefix
@@ -102,6 +105,9 @@ def launch_setup(context, *args, **kwargs):
             package='racecar_teleop',
             executable='slash_teleop',
             name='racecar_teleop',
+            parameters=[
+                {'controller_mapping': LaunchConfiguration('controller_mapping')}
+            ],
             remappings=[(f'/{prefix}/ctl_ref', f'/{prefix}/cmd_vel_abtr_0')],
             namespace=prefix,
             condition=IfCondition(LaunchConfiguration('use_joy'))
@@ -131,6 +137,12 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('prefix', default_value='racecar'),
         DeclareLaunchArgument('use_joy', default_value='True', description="launch joy related node"),
+        DeclareLaunchArgument(
+            'controller_mapping',
+            default_value='f710_dinput',
+            choices=['f710_dinput', 'xbox', 'ps4'],
+            description='Controller input mapping for teleoperation',
+        ),
         OpaqueFunction(function=launch_setup)
     ])
 
