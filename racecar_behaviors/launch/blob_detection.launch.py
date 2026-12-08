@@ -42,9 +42,11 @@ def launch_setup(context, *args, **kwargs):
         name='blob_detector',
         output='screen',
         remappings=[('image', 'raspicam_node/image'), ('camera_info', 'racecar/camera_info'),
-                    ('depth', 'raspicam_node/depth_registered')],
-        parameters=[{'map_frame_id': 'racecar/odom/filtered', 'frame_id': 'racecar/base_footprint',
-                     'object_frame_id': 'racecar/object', 'color_hue': 160}]
+                    ('cloud', 'scan_cloud')],
+        parameters=[{'map_frame_id': 'racecar/odom/filtered',
+                     'object_frame_id': 'racecar/object', 'color_hue': 110,
+                     'color_range': 20, 'color_saturation': 175, 'color_value': 80,
+                     'border': 1, 'pointcloud_timeout': 0.5}]
     )
 
     # Define debug nodes

@@ -1,231 +1,392 @@
-    #!/usr/bin/env python3
+#!/usr/bin/env python3
 
-# Band-Aid to be able to use `ros2 launch`
+"""Detect colored circular blobs in camera images and localize them with LiDAR."""
+
+# Band-Aid to be able to use `ros2 launch` with system OpenCV/NumPy packages.
 import sys
-if "/usr/local/lib/python3.12/dist-packages" in sys.path:
-    sys.path.remove("/usr/local/lib/python3.12/dist-packages")
-
-import rclpy
-from rclpy.node import Node
-from rclpy.qos import QoSProfile
-from rclpy.duration import Duration
-# from rclpy.parameter_event_handler import ParameterEventHandler
+if '/usr/local/lib/python3.12/dist-packages' in sys.path:
+    sys.path.remove('/usr/local/lib/python3.12/dist-packages')
 
 import cv2
 from cv_bridge import CvBridge, CvBridgeError
-import numpy as np
-from std_msgs.msg import String
-from std_srvs.srv import Empty
-from sensor_msgs.msg import Image, CameraInfo
-from geometry_msgs.msg import Twist, Point, TransformStamped
+from geometry_msgs.msg import PointStamped, TransformStamped
 import message_filters
-
+import numpy as np
+from rcl_interfaces.msg import SetParametersResult
+import rclpy
+from rclpy.duration import Duration
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
+from rclpy.time import Time
+from sensor_msgs.msg import CameraInfo, Image, PointCloud2
+import sensor_msgs_py.point_cloud2 as pc2
 import tf2_ros
 from tf2_ros import Buffer, TransformListener
 import tf_transformations
-from visualization_msgs.msg import Marker
-from racecar_behaviors.libbehaviors import *
+
+from racecar_behaviors.libbehaviors import multiply_transforms
+
 
 class BlobDetector(Node):
+    """Find colored blobs in HSV space and match them to projected LiDAR points.
+    
+    Also broadcasts a TF frame (`object_frame_id`) relative to the camera frame.
+    """
+
     def __init__(self):
         super().__init__('blob_detector')
         self.bridge = CvBridge()
 
         self.map_frame_id = self.declare_parameter('map_frame_id', 'map').value
-        self.frame_id = self.declare_parameter('frame_id', 'base_link').value
-        self.object_frame_id = self.declare_parameter('object_frame_id', 'object').value
-        self.color_hue = self.declare_parameter('color_hue', 125).value  # 160=purple, 100=blue, 10=Orange
+        self.object_frame_id = self.declare_parameter(
+            'object_frame_id', 'object'
+        ).value
+        self.color_hue = self.declare_parameter('color_hue', 110).value
         self.color_range = self.declare_parameter('color_range', 20).value
-        self.color_saturation = self.declare_parameter('color_saturation', 150).value
-        self.color_value = self.declare_parameter('color_value', 10).value
+        self.color_saturation = self.declare_parameter('color_saturation', 175).value
+        self.color_value = self.declare_parameter('color_value', 100).value
         self.border = self.declare_parameter('border', 1).value
+        self.pointcloud_timeout = self.declare_parameter(
+            'pointcloud_timeout', 0.5
+        ).value
+        if self.pointcloud_timeout <= 0.0:
+            raise ValueError('pointcloud_timeout must be greater than zero')
 
-        self.wait_time = 0
+        self._update_hsv_bounds()
+        self.add_on_set_parameters_callback(self._on_parameter_change)
 
-        params = cv2.SimpleBlobDetector_Params()
-        # Modify the parameters as needed
+        self._cached_k = None
+        self._info_k = None
+        self._info_d = None
+        self._rot_obj = tf_transformations.quaternion_from_euler(
+            0, np.pi / 2, -np.pi / 2
+        )
+        self.latest_cloud = None
+        self.warned_cloud_transform = False
 
-        params.thresholdStep = 10
-        params.minThreshold = 50
-        params.maxThreshold = 220
-        params.minRepeatability = 2
-        params.minDistBetweenBlobs = 10
-        
-        # Set Color filtering parameters 
-        params.filterByColor = False
-        params.blobColor = 255
-        
-        # Set Area filtering parameters 
-        params.filterByArea = True
-        params.minArea = 1000
-        params.maxArea = 5000000000
-          
-        # Set Circularity filtering parameters 
-        params.filterByCircularity = True 
-        params.minCircularity = 0.3
-          
-        # Set Convexity filtering parameters 
-        params.filterByConvexity = False
-        params.minConvexity = 0.2
-              
-        # Set inertia filtering parameters 
-        params.filterByInertia = False
-        params.minInertiaRatio = 0.001
-        
-        self.detector = cv2.SimpleBlobDetector_create(params)
-        
-        self.br = tf2_ros.TransformBroadcaster(self)
+        self.detector = self._build_blob_detector()
+
+        self.tf_broadcaster = tf2_ros.TransformBroadcaster(self)
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-        
-        qos = QoSProfile(depth=10)
-        self.image_pub = self.create_publisher(Image, 'image_detections', qos)
-        self.object_pub = self.create_publisher(String, 'object_detected', qos)
 
-        self.image_sub = message_filters.Subscriber(self, Image, 'image')
-        self.depth_sub = message_filters.Subscriber(self, Image, 'depth')
-        self.info_sub = message_filters.Subscriber(self, CameraInfo, 'camera_info')
-        self.ts = message_filters.TimeSynchronizer([self.image_sub, self.depth_sub, self.info_sub], 10)
-        self.ts.registerCallback(self.image_callback)
+        sensor_qos = QoSProfile(
+            reliability=QoSReliabilityPolicy.BEST_EFFORT,
+            history=QoSHistoryPolicy.KEEP_LAST,
+            depth=1,
+        )
+        self.image_pub = self.create_publisher(Image, 'image_detections', sensor_qos)
+        self.position_pub = self.create_publisher(
+            PointStamped, 'blob_position', sensor_qos
+        )
+        self.image_sub = message_filters.Subscriber(
+            self, Image, 'image', qos_profile=sensor_qos
+        )
+        self.info_sub = message_filters.Subscriber(
+            self, CameraInfo, 'camera_info', qos_profile=sensor_qos
+        )
+        self.cloud_sub = self.create_subscription(
+            PointCloud2, 'cloud', self._cloud_callback, sensor_qos
+        )
 
-        self.timer = self.create_timer(1.0, self.param_callback)
+        self.ts = message_filters.ApproximateTimeSynchronizer(
+            [self.image_sub, self.info_sub],
+            queue_size=1,
+            slop=0.05,
+        )
+        self.ts.registerCallback(self._image_callback)
 
-        # self.handler = ParameterEventHandler(self)
+    @staticmethod
+    def _build_blob_detector():
+        params = cv2.SimpleBlobDetector_Params()
+        # The HSV mask is binary (0/255), so a single threshold pass suffices.
+        params.thresholdStep = 1
+        params.minThreshold = 1
+        params.maxThreshold = 2
+        params.minRepeatability = 1
+        params.minDistBetweenBlobs = 10
 
-        # self.hue_handle = self.handler.add_parameter_callback( parameter_name = 'color_hue', node_name='blob_detector', callback=self.hue_callback)
+        params.filterByColor = False
+        params.blobColor = 255
 
-    def param_callback(self):
-        self.color_hue = self.get_parameter('color_hue').get_parameter_value().integer_value 
-        self.color_range = self.get_parameter('color_range').get_parameter_value().integer_value
-        self.color_saturation = self.get_parameter('color_saturation').get_parameter_value().integer_value
-        self.color_value = self.get_parameter('color_value').get_parameter_value().integer_value
-        self.border = self.get_parameter('border').get_parameter_value().integer_value
-        self.get_logger().info(f"param values:{self.color_hue}, {self.color_range}, {self.color_saturation}, {self.color_value}, {self.border}")
-        
+        params.filterByArea = True
+        params.minArea = 750
+        params.maxArea = 100000
 
-    # def config_callback(self, config, level):
-    #     self.get_logger().info("Reconfigure Request:")
+        params.filterByCircularity = True
+        params.minCircularity = 0.5
 
-    def reset_callback(self, request, response):
-        self.get_logger().info("Reset blob detector!")
-        self.objects_saved = []
-        return response
-   
-    def image_callback(self, image, depth, info):
+        params.filterByConvexity = True
+        params.minConvexity = 0.3
+
+        params.filterByInertia = False
+        params.minInertiaRatio = 0.001
+        return cv2.SimpleBlobDetector_create(params)
+
+    def _update_hsv_bounds(self) -> None:
+        self.lower_hsv = np.array(
+            [
+                max(0, self.color_hue - self.color_range),
+                self.color_saturation,
+                self.color_value,
+            ],
+            dtype=np.uint8,
+        )
+        self.upper_hsv = np.array(
+            [min(179, self.color_hue + self.color_range), 255, 255],
+            dtype=np.uint8,
+        )
+
+    def _on_parameter_change(self, params) -> SetParametersResult:
+        for param in params:
+            if hasattr(self, param.name):
+                setattr(self, param.name, param.value)
+        self._update_hsv_bounds()
+        return SetParametersResult(successful=True)
+
+    def _update_camera_info_cache(self, info: CameraInfo) -> None:
+        if self._cached_k is None or not np.array_equal(self._cached_k, info.k):
+            self._cached_k = tuple(info.k)
+            self._info_k = np.array(info.k, dtype=np.float32).reshape((3, 3))
+            self._info_d = np.array(info.d, dtype=np.float32)
+
+    def _cloud_callback(self, msg: PointCloud2) -> None:
+        self.latest_cloud = msg
+
+    def _decode_image(self, image: Image):
+        try:
+            if image.encoding in ('yuv422_yuy2', 'yuyv'):
+                raw_yuyv = self.bridge.imgmsg_to_cv2(image, 'passthrough')
+                return cv2.cvtColor(raw_yuyv, cv2.COLOR_YUV2BGR_YUY2)
+            return self.bridge.imgmsg_to_cv2(image, 'bgr8')
+        except CvBridgeError as error:
+            self.get_logger().info(str(error))
+            return None
+
+
+    def _project_cloud_to_camera(
+        self, cloud: PointCloud2, image: Image, info: CameraInfo
+    ):
+        points = pc2.read_points_numpy(
+            cloud,
+            field_names=['x', 'y', 'z'],
+            skip_nans=True,
+        )
+        if points.size == 0:
+            return None, None
+
+        clock_type = self.get_clock().clock_type
+        try:
+            transform = self.tf_buffer.lookup_transform_full(
+                info.header.frame_id,
+                Time.from_msg(image.header.stamp, clock_type=clock_type),
+                cloud.header.frame_id,
+                Time.from_msg(cloud.header.stamp, clock_type=clock_type),
+                self.map_frame_id,
+                timeout=Duration(),
+            )
+        except tf2_ros.ExtrapolationException:
+            # Camera and LiDAR are rigidly mounted; fall back to the static TF
+            # when odometry TF does not yet cover the exact sensor stamp.
+            transform = self.tf_buffer.lookup_transform(
+                info.header.frame_id,
+                cloud.header.frame_id,
+                Time(),
+                timeout=Duration(),
+            )
+
+        rotation = tf_transformations.quaternion_matrix([
+            transform.transform.rotation.x,
+            transform.transform.rotation.y,
+            transform.transform.rotation.z,
+            transform.transform.rotation.w,
+        ])[:3, :3]
+        translation = np.array([
+            transform.transform.translation.x,
+            transform.transform.translation.y,
+            transform.transform.translation.z,
+        ], dtype=np.float32)
+        points_camera = points @ rotation.T + translation
+
+        points_camera = points_camera[points_camera[:, 2] > 0.0]
+        if points_camera.size == 0:
+            return None, None
+
+        pixels, _ = cv2.projectPoints(
+            points_camera.reshape((-1, 1, 3)),
+            np.zeros(3, dtype=np.float32),
+            np.zeros(3, dtype=np.float32),
+            self._info_k,
+            self._info_d,
+        )
+        pixels = pixels.reshape((-1, 2))
+        in_image = (
+            np.isfinite(pixels).all(axis=1)
+            & (pixels[:, 0] >= 0.0)
+            & (pixels[:, 0] < image.width)
+            & (pixels[:, 1] >= 0.0)
+            & (pixels[:, 1] < image.height)
+        )
+        return points_camera[in_image], pixels[in_image]
+
+    def _find_closest_object_in_camera(
+        self, keypoints, image: Image, info: CameraInfo
+    ):
+        if not keypoints or info.k[0] <= 0:
+            return None
+
+        cloud = self.latest_cloud
+        if cloud is None:
+            return None
+
+        image_ns = image.header.stamp.sec * 1_000_000_000 + image.header.stamp.nanosec
+        cloud_ns = cloud.header.stamp.sec * 1_000_000_000 + cloud.header.stamp.nanosec
+        if abs(image_ns - cloud_ns) > self.pointcloud_timeout * 1e9:
+            return None
+
+        self._update_camera_info_cache(info)
+        try:
+            cloud_points, cloud_pixels = self._project_cloud_to_camera(
+                cloud, image, info
+            )
+        except tf2_ros.TransformException as error:
+            if not self.warned_cloud_transform:
+                self.get_logger().warning(
+                    f'Cannot project lidar points into camera frame: {error}'
+                )
+                self.warned_cloud_transform = True
+            return None
+
+        self.warned_cloud_transform = False
+        if cloud_points is None or cloud_pixels is None:
+            return None
+
+        valid_keypoints = [
+            kp
+            for kp in keypoints
+            if self.border <= kp.pt[0] < (image.width - self.border)
+        ]
+
+        closest = None
+        for keypoint in valid_keypoints:
+            match_radius = float(keypoint.size) / 2.0 + 4.0
+            delta = cloud_pixels - np.array(keypoint.pt, dtype=np.float32)
+            matches = np.flatnonzero(
+                np.sum(delta * delta, axis=1) <= match_radius * match_radius
+            )
+            if matches.size == 0:
+                continue
+
+            nearest_idx = matches[np.argmin(cloud_points[matches, 2])]
+            candidate = cloud_points[nearest_idx]
+            if closest is None or candidate[2] < closest[2]:
+                closest = candidate
+
+        return closest.tolist() if closest is not None else None
+
+    def _publish_detection(self, closest_object, image: Image) -> None:
+        if closest_object is None or closest_object[2] <= 0.0:
+            empty_msg = PointStamped()
+            empty_msg.header.stamp = image.header.stamp
+            self.position_pub.publish(empty_msg)
+            return
+
+        trans_obj = tuple(float(v) for v in closest_object)
+        transform = TransformStamped()
+        transform.child_frame_id = self.object_frame_id
+        transform.header = image.header
+        transform.transform.rotation.x = self._rot_obj[0]
+        transform.transform.rotation.y = self._rot_obj[1]
+        transform.transform.rotation.z = self._rot_obj[2]
+        transform.transform.rotation.w = self._rot_obj[3]
+        transform.transform.translation.x = trans_obj[0]
+        transform.transform.translation.y = trans_obj[1]
+        transform.transform.translation.z = trans_obj[2]
+        self.tf_broadcaster.sendTransform(transform)
 
         try:
-            cv_image = self.bridge.imgmsg_to_cv2(image, "bgr8")
-        except CvBridgeError as e:
-             self.get_logger().info(str(e))
-            
+            latest = self.tf_buffer.get_latest_common_time(
+                self.map_frame_id, image.header.frame_id
+            )
+            t = self.tf_buffer.lookup_transform(
+                self.map_frame_id,
+                image.header.frame_id,
+                latest,
+                timeout=Duration(),
+            )
+        except tf2_ros.TransformException as error:
+            self.get_logger().info(str(error))
+            return
+
+        trans_map = [
+            t.transform.translation.x,
+            t.transform.translation.y,
+            t.transform.translation.z,
+        ]
+        rot_map = [
+            t.transform.rotation.x,
+            t.transform.rotation.y,
+            t.transform.rotation.z,
+            t.transform.rotation.w,
+        ]
+        trans_world, _ = multiply_transforms(
+            trans_map, rot_map, trans_obj, self._rot_obj
+        )
+
+        position_msg = PointStamped()
+        position_msg.header.frame_id = self.map_frame_id
+        position_msg.header.stamp = latest.to_msg()
+        position_msg.point.x = float(trans_world[0])
+        position_msg.point.y = float(trans_world[1])
+        position_msg.point.z = float(trans_world[2])
+        self.position_pub.publish(position_msg)
+
+    def _publish_debug_image(self, cv_image, mask, keypoints) -> None:
+        if keypoints:
+            cv_image = cv2.drawKeypoints(
+                cv_image,
+                keypoints,
+                np.array([]),
+                (0, 0, 255),
+                cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS,
+            )
+        masked = cv2.bitwise_and(cv_image, cv_image, mask=mask)
         try:
-            cv_depth = self.bridge.imgmsg_to_cv2(depth, "32FC1")
-        except Exception as e:
-            self.get_logger().info(str(depth))
-            pass
-        
+            self.image_pub.publish(self.bridge.cv2_to_imgmsg(masked, 'bgr8'))
+        except CvBridgeError as error:
+            self.get_logger().info(str(error))
+
+    def _image_callback(self, image: Image, info: CameraInfo) -> None:
+        cv_image = self._decode_image(image)
+        if cv_image is None:
+            return
+
         hsv = cv2.cvtColor(cv_image, cv2.COLOR_BGR2HSV)
-        
-        mask = cv2.inRange(hsv, np.array([self.color_hue-self.color_range,self.color_saturation,self.color_value]), np.array([self.color_hue+self.color_range,255,255]))
-        keypoints = self.detector.detect(mask) 
+        mask = cv2.inRange(hsv, self.lower_hsv, self.upper_hsv)
+        keypoints = self.detector.detect(mask)
 
-        closestObject = [0,0,0] # Object pose (x,y,z) in camera frame (x->right, y->down, z->forward)
-        if len(keypoints) > 0:
-            cv_image = cv2.drawKeypoints(cv_image, keypoints, np.array([]), (0,0,255), cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
+        closest_object = self._find_closest_object_in_camera(keypoints, image, info)
+        self._publish_detection(closest_object, image)
 
-            for i in range(0, len(keypoints)):
-
-                if info.k[0] > 0 and keypoints[i].pt[0] >= self.border and keypoints[i].pt[0] < cv_image.shape[1]-self.border:
-                    pts_uv = np.array([[[keypoints[i].pt[0], keypoints[i].pt[1]]]], dtype=np.float32)
-                    info_K = np.array(info.k).reshape([3, 3])
-                    info_D = np.array(info.d)
-                    info_P = np.array(info.p).reshape([3, 4])
-                    pts_uv = cv2.undistortPoints(pts_uv, info_K, info_D, info_P)
-                    angle = np.arcsin(-pts_uv[0][0][0]) # negative to get angle from forward x axis
-                    x = pts_uv[0][0][0]
-                    y = pts_uv[0][0][1]
-                    ##self.get_logger().info(f"({i+1}/{len(keypoints)}) {keypoints[i].pt[0]} {keypoints[i].pt[1]} -> {x} {y} angle={angle*180/np.pi} deg")
-
-                    # Get depth.
-                    u = int(x * info.p[0] + info.p[2])
-                    v = int(y * info.p[5] + info.p[6])
-                    depth = -1
-                    if u >= 0 and u < cv_depth.shape[1]:
-                        for j in range(0, cv_depth.shape[0]):
-                            if cv_depth[j, u] > 0:
-                                depth = cv_depth[j, u]
-                                break
-                                # is the depth contained in the blob?
-                                if abs(j-v) < keypoints[i].size/2:
-                                    depth = cv_depth[j, u]
-                                    break
-                                
-                    if depth > 0 and (closestObject[2]==0 or depth<closestObject[2]):
-                        closestObject[0] = x
-                        closestObject[1] = y
-                        closestObject[2] = depth
-
-        # We process only the closest object detected
-        if closestObject[2] > 0:
-            # assuming the object is circular, use center of the object as position
-            transObj = (closestObject[0], closestObject[1], closestObject[2])
-            rotObj = tf_transformations.quaternion_from_euler(0, np.pi/2, -np.pi/2)
-            transform = TransformStamped()
-            transform.child_frame_id = self.object_frame_id
-            transform.header = image.header
-            transform.transform.rotation.x = rotObj[0]
-            transform.transform.rotation.y = rotObj[1]
-            transform.transform.rotation.z = rotObj[2]
-            transform.transform.rotation.w = rotObj[3]
-            transform.transform.translation.x = float(transObj[0])
-            transform.transform.translation.y = float(transObj[1])
-            transform.transform.translation.z = float(transObj[2])
-            self.br.sendTransform(transform)  
-            msg = String()
-            msg.data = self.object_frame_id
-            self.object_pub.publish(msg) # signal that an object has been detected
-            
-            # Compute object pose in map frame
-            try:
-                latest = self.tf_buffer.get_latest_common_time(self.map_frame_id, image.header.frame_id) # 500 ms
-                t = self.tf_buffer.lookup_transform(self.map_frame_id, image.header.frame_id, latest)
-                transMap = [t.transform.translation.x, t.transform.translation.y, t.transform.translation.z]
-                rotMap = [t.transform.rotation.x, t.transform.rotation.y, t.transform.rotation.z, t.transform.rotation.w]
-            except (tf2_ros.LookupException, tf2_ros.ConnectivityException, tf2_ros.ExtrapolationException, tf2_ros.TransformException) as e:
-                self.get_logger().info(str(e))
-                return
-            
-            (transMap, rotMap) = multiply_transforms(transMap, rotMap, transObj, rotObj)
-            
-            # Compute object pose in base frame
-            try:
-                latest = self.tf_buffer.get_latest_common_time(self.frame_id, image.header.frame_id) # 500 ms
-                t = self.tf_buffer.lookup_transform(self.frame_id, image.header.frame_id, latest) # 500 ms
-                transBase = [t.transform.translation.x, t.transform.translation.y, t.transform.translation.z]
-                rotBase = [t.transform.rotation.x, t.transform.rotation.y, t.transform.rotation.z, t.transform.rotation.w]
-            except (tf2_ros.LookupException, tf2_ros.ConnectivityException, tf2_ros.ExtrapolationException, tf2_ros.TransformException) as e:
-                self.get_logger().info(str(e))
-                return
-                
-            (transBase, rotBase) = multiply_transforms(transBase, rotBase, transObj, rotObj)
-            distance = np.linalg.norm(transBase[0:2])
-            angle = np.arcsin(transBase[1]/transBase[0]) 
-
-            self.get_logger().info(f"Object detected at [{transMap[0]},{transMap[1]}] in {self.map_frame_id} frame! Distance and direction from robot: {distance}m {angle*180.0/np.pi}deg.")
-
-        # debugging topic
-        cv_image = cv2.bitwise_and(cv_image, cv_image, mask=mask)
-        try:
-            self.image_pub.publish(self.bridge.cv2_to_imgmsg(cv_image, "bgr8"))
-        except CvBridgeError as e:
-            self.get_logger().info(str(e))
+        if self.image_pub.get_subscription_count() > 0:
+            self._publish_debug_image(cv_image, mask, keypoints)
 
 
 def main(args=None):
     rclpy.init(args=args)
-    blobDetector = BlobDetector()
-    rclpy.spin(blobDetector)
-    rclpy.shutdown()
+    node = None
+    try:
+        node = BlobDetector()
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        if node is not None:
+            node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
 
 if __name__ == '__main__':
     main()
