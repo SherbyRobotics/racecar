@@ -13,7 +13,11 @@
   <test_depend>python3-pytest</test_depend>
 
   <depend>rclpy</depend>
+  <depend>cv_bridge</depend>
+  <depend>message_filters</depend>
+  <depend>rcl_interfaces</depend>
   <depend>sensor_msgs</depend>
+  <exec_depend>sensor_msgs_py</exec_depend>
   <depend>nav_msgs</depend>
   <depend>tf2_ros</depend>
   <depend>tf_transformations</depend>
@@ -21,6 +25,8 @@
   <depend>geometry_msgs</depend>
   <depend>std_srvs</depend>
   <depend>visualization_msgs</depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
 
 
 

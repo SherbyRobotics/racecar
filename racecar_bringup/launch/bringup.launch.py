@@ -58,11 +58,17 @@ def launch_setup(context, *args, **kwargs):
                  condition=IfCondition(LaunchConfiguration('start_lidar'))
                  )
     
-    camera =   Node(package='v4l2_camera',
+    camera_parameters = {
+        'camera_frame_id': 'racecar/camera_optical_link',
+        'saturation': 100,
+        'camera_info_url': 'package://racecar_bringup/config/front_camera.yaml',
+        'output_encoding': 'yuv422_yuy2',
+    }
+
+    camera = Node(package='v4l2_camera',
                     executable='v4l2_camera_node',
                     name='camera',
-                    parameters=[{'camera_frame_id' : 'racecar/camera_optical_link',
-                                 'saturation' : 100, 'camera_info_url' : 'package://racecar_bringup/config/front_camera.yaml'}],
+                    parameters=[camera_parameters],
                     remappings=[('image_raw', 'racecar/camera'),
                                 ('camera_info', 'racecar/camera_info')],
                     condition=IfCondition(LaunchConfiguration('start_camera'))
