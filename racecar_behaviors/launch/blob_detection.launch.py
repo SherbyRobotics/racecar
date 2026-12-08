@@ -10,15 +10,6 @@ def launch_setup(context, *args, **kwargs):
     debug = LaunchConfiguration('debug').perform(context)
 
      # Define nodes for behaviors
-    republish_raspicam_node = Node(
-        package='image_transport',
-        executable='republish',
-        name='republish_raspicam',
-        remappings=[('in', 'racecar/camera'),
-                   ('out', 'raspicam_node/image')],
-        arguments=['raw']
-    )
-
     laserscan_to_pointcloud_node = Node(
         package='racecar_behaviors',
         executable='laserscan_to_pointcloud',
@@ -27,21 +18,12 @@ def launch_setup(context, *args, **kwargs):
         arguments=["--ros-args", "--log-level", 'laserscan_to_pointcloud:=warn']
     )
 
-    pointcloud_to_depthimage_node = Node(
-        package='rtabmap_util',
-        executable='pointcloud_to_depthimage',
-        name='pointcloud_to_depthimage',
-        parameters=[{'fixed_frame_id': 'racecar/odom/filtered', 'fill_holes_size': 4, 'topic_queue_size': 10}],
-        remappings=[('camera_info', 'racecar/camera_info'), ('cloud', 'scan_cloud'),
-                    ('image', 'raspicam_node/depth_registered'), ('image_raw', 'raspicam_node/depth_registered_raw')]
-    )
-
     blob_detector_node = Node(
         package='racecar_behaviors',
         executable='blob_detector',
         name='blob_detector',
         output='screen',
-        remappings=[('image', 'raspicam_node/image'), ('camera_info', 'racecar/camera_info'),
+        remappings=[('image', f'/{prefix}/camera'), ('camera_info', f'/{prefix}/camera_info'),
                     ('cloud', 'scan_cloud')],
         parameters=[{'map_frame_id': 'racecar/odom/filtered',
                      'object_frame_id': 'racecar/object', 'color_hue': 110,
@@ -101,9 +83,7 @@ def launch_setup(context, *args, **kwargs):
         rviz_node
     ])
 
-    return [republish_raspicam_node,
-            laserscan_to_pointcloud_node,
-            pointcloud_to_depthimage_node,
+    return [laserscan_to_pointcloud_node,
             blob_detector_node,
             debug_group]
 
